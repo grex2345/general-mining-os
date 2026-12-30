@@ -1,97 +1,106 @@
-# SimplGuard — Offline back-office desk for Moroccan SMEs (Law 69-21)
+# SimplGuard — Law 69-21 payment-deadline preparation desk (offline)
 
-**Zero paid APIs. Zero model downloads. Zero network calls. Python standard library only.**
+**Status: NOT VALIDATED FOR PRODUCTION. Output is a DRAFT, never a filing.**
+Read `docs/simplguard/VALIDATION.md` (rule check, bugs, assumptions) and
+`docs/simplguard/MARKET-EVIDENCE.md` (competitors and demand) before using it.
 
-This is a working tool, not a pitch. It turns raw supplier-invoice and bank-payment
-exports (CSV or XLSX) into an audit-ready Law 69-21 payment-deadline declaration,
-a human review queue, and a cash-flow payment-priority list.
-
-## Why this and not an "AI assistant"
-
-We investigated the market first (`docs/simplguard/AGENCY-COUNCIL.md`,
-`docs/simplguard/MARKET-EVIDENCE.md`). Two facts drove the design:
-
-1. **A fine calculator is already free** (deadline.ma, xmlsimpl.ma, billora.ma).
-   Charging for one is not a business.
-2. **In accounting, a plausible wrong digit creates a legal penalty.** All
-   arithmetic here is `decimal.Decimal` with named, tested rules — no LLM touches
-   a number. The hard part is upstream: reconciling messy real exports and
-   catching missing/contradictory invoices *before* the DGI charges **5,000 DH
-   per omitted or inaccurate invoice**.
-
-Optional local models (Ollama + Qwen etc.) or OCR (Docling / Tesseract) can be
-added *later* for unstructured scans or drafting French/Arabic follow-up messages,
-strictly behind a human approval gate. They are deliberately not in v1.
+Zero paid APIs. Zero network calls. Python standard library only. No AI in the numeric path.
 
 ## What it does
 
-- Reads French/English CSV or `.xlsx` exports (built-in stdlib XLSX reader/writer)
-- Applies Law 69-21 / art. 78-1..78-6:
-  - scope (>2,000,000 DH HT, bracket phase-in dates, non-resident exclusion)
-  - 60-day default from **invoice issue date**, written contractual term up to 120 days
-    (a clause >120 days is void → 60), weekend/fixed-holiday rollover
-  - BAM first-month rate history (3.00% → 2.75% → 2.50% → 2.25%) + 0.85% per
-    started month, on TTC paid late or still unpaid, rounded up to 1 DH
-  - penalty split by quarter (DGI circular example 1 reproduced in tests)
-  - quarterly SIMPL deadline rolled to next business day (T4 2026 → 1 Feb 2027)
-  - flat filing sanction by turnover bracket (5,000–250,000 DH)
-- Reconciles bank payments: exact reference match, or unambiguous supplier+amount
-  fuzzy match **flagged for human review**; ambiguous cases are never auto-applied
-- Audits: duplicates, missing invoice numbers, invalid/negative amounts, date
-  inversions, over-120 clauses, overdue-unpaid, unmatched bank lines, judicial
-  disputes, non-resident, pre-scope invoices, lunar-holiday caution
-- Writes: `declaration_T4_2026.csv`, `.xlsx` (Synthèse + État détaillé + File de
-  revue), `review_queue.csv`, `payment_priority.csv`, `audit_report.md`, `report.html`
+Reads a supplier-invoice export and an optional bank-payment export (CSV or XLSX, French or English
+headers, Windows-1252 or UTF-8), then produces:
 
-## Run it on the included synthetic sample
+- `declaration_T4_2026.csv` / `.xlsx` — state of late invoices, in the order of the DGI form,
+  with one line per invoice and the detail of each late payment (its own date, amount and months)
+- `review_queue.csv` — points to check, graded BLOQUANT / À VÉRIFIER / INFO
+- `payment_priority.csv` — open invoices with the extra penalty if they slip one more month
+- `audit_report.md` and `report.html` — accountant-style report, marked BROUILLON
+- Checklist before any filing (the visa, the EDI file and the human review are still required)
+
+## Rules implemented (summary; tags and sources in VALIDATION.md)
+
+- 60 days by default, up to 120 days if agreed, from the issue date. A longer clause is void.
+  Day of issue counts as day 1 (DGI example: 17/07/2023 + 60 = 14/09/2023).
+- Penalty = TTC × (BAM rate at end of first delay month + 0.85 % per extra started month),
+  rounded up to 1 DH per invoice and quarter. BAM rate table verified to 19/03/2026.
+- **Each payment is judged on its own date and amount.** Two late partial payments are
+  two penalty parts. An unpaid remainder is penalised up to `as_of`.
+- Weekend and fixed-holiday roll-forward. Lunar holidays are **not** computed: pass them in
+  `extra_holidays` in the config.
+- Scope by turnover (2 MDH HT threshold, phase-in by bracket), non-resident and judicial
+  dispute exclusions, pre-2025 invoices ≤ 10 000 DH TTC excluded (secondary sources).
+- Quarterly SIMPL deadlines, filing sanction by turnover bracket, 5 000 DH per omitted invoice.
+
+## Bank reconciliation (conservative)
+
+- **Exact invoice reference** in the bank file: applied. If the invoice file already has a
+  different settlement date, a `PAYMENT_SOURCE_CONFLICT` review item is raised and the bank wins.
+- **Supplier name + exact amount, no reference**: never applied. It appears as a suggestion,
+  and the invoice stays unpaid in the calculation until someone confirms it.
+- Several candidates: nothing applied, `AMBIGUOUS_PAYMENT`.
+- Overpaid invoice: `PAID_EXCEEDS_TTC` (blocking), paid amount capped at TTC.
+
+## Run it on the included synthetic samples (fictional companies)
 
 ```bash
+# Atlas Distribution SARL — 15 invoices, reference case
 python3 -m simplguard audit \
   --invoices simplguard/samples/factures_fournisseurs.csv \
   --payments simplguard/samples/reglements_banque.csv \
   --config simplguard/samples/config.json \
   --out /tmp/simplguard-demo --xlsx --html
+
+# Edge cases — 13 invoices (split payments, quarter boundary, holiday roll, 90/120/150-day clauses, dispute, non-resident, future settlement, overpayment, monthly contract, bad ICE)
+python3 -m simplguard audit \
+  --invoices simplguard/samples/cas_limites_factures.csv \
+  --payments simplguard/samples/cas_limites_reglements.csv \
+  --turnover 5400000 --as-of 2026-12-30 --quarter "T4 2026" \
+  --out /tmp/simplguard-edge --xlsx --html
 ```
 
-Sample result (fictional Atlas Distribution SARL, CA 5.4 MDH, T4 2026):
-15 invoices read → 6 to declare → **8,889 DH** estimated penalty, **8** human-review
-items, **5,000 DH** flat sanction if the declaration is missed, **5,000 DH** per
-omitted invoice, SIMPL deadline **2027-02-01**.
+Expected results: Atlas — 6 invoices to declare, **8 888 DH** for T4 2026.
+Edge cases — 7 invoices, **4 489 DH** for T4 2026, 4 blocking items. Every value was calculated by
+hand first (table in VALIDATION.md §5).
 
-## Use it on real data
+Sample reports (static copies): `samples/demo_report.html`, `samples/cas_limites_report.html`.
+
+## Use it on real data (only after reading the honest limits)
 
 ```bash
 python3 -m simplguard audit \
   --invoices /path/export_factures.xlsx \
   --payments /path/releve_banque.csv \
-  --turnover 5400000 \
-  --quarter "T4 2026" \
-  --as-of 2026-12-30 \
+  --turnover 5400000 --as-of 2026-12-30 --quarter "T4 2026" \
   --out ./declaration --xlsx --html
 ```
 
-Accepted column names are French or English, accented or not; see `ALIASES` in
-`simplguard/io.py`. Minimum needed: `N° facture`, `Fournisseur`, `Date émission`,
-`Montant TTC`, `Date règlement` (or a matching bank-payment file).
-Optional: `Délai conventionnel (j)`, `Mois de livraison`, `Litige`, `Non résident`,
-`ICE fournisseur`.
+Always pass `--as-of` for a filing. Otherwise the analysis date is today and results change.
+Accepted headers are listed in `ALIASES` in `simplguard/io.py`. Minimum: `N° facture`,
+`Fournisseur`, `Date émission`, `Montant TTC`, plus `Date règlement` or a bank file with
+`Référence facture`. Optional: `Délai conventionnel (j)`, `Mois de livraison`,
+`Contrat mensuel`, `Litige`, `Non résident`, `ICE fournisseur`.
 
 ## Verify
 
 ```bash
-python3 -m unittest discover -s simplguard/tests -v    # 36 tests, all offline
+python3 -m unittest discover -s simplguard/tests -v     # 63 tests, offline
 ```
 
-Tests include both official DGI circular examples (due-date arithmetic, month
-counting, quarter split), BAM rate history, holiday rollovers, all sanction
-brackets, XLSX round-trip, reconciliation edge cases, and a CLI end-to-end run.
+Tests include: both DGI examples at rule level and end-to-end; split late payments; quarter
+boundary; holiday roll; 90/120/150-day clauses; dispute; non-resident; future settlement;
+overpayment; bank-reference alias; generic-word false matches; formula injection in CSV and
+XLSX; Windows-1252 input; invalid XLSX; the CLI on both datasets.
 
 ## Honest limits
 
-- Lunar religious holidays are not computable by a fixed rule → flagged for manual check.
-- Partial payments spread across multiple dates are simplified to one settlement date.
-- Sectoral 180-day decrees, special regimes and EDI XML generation are not included.
-- Output is a **preparation aid**, never a filing or legal/tax opinion. A human must
-  clear the review queue and obtain the accountant's visa before SIMPL submission.
-- No claims of product-market fit yet: see the 4 go/no-go criteria in
-  `docs/simplguard/AGENCY-COUNCIL.md`.
+- **Not a filing tool.** No EDI XML is produced, so the output cannot be uploaded to SIMPL.
+- **Not a visa.** The accountant (or CAC) must review and sign. The checklist is a reminder only.
+- Lunar holidays, sectoral 180-day regimes and special regimes are not computed.
+- Per-payment declaration in the EDI format is unconfirmed (assumption A-list in `rules.py`).
+- Quarterly split of a fine (A1) and rounding granularity (A4) are interpretations.
+- Only stdlib-written XLSX was tested. Files from Excel or Sage are untested.
+- The HTML report was checked for structure, not in a browser.
+- The ZIP size check trusts the ZIP header; a crafted archive can still expand.
+- Not a security audit.
+- No market claim. The desk is not a product until interviews confirm a need (see MARKET-EVIDENCE.md).

@@ -33,10 +33,28 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "disputed": ("litige", "enlitige", "disputed", "contentieux"),
     "non_resident": ("nonresident", "etranger", "nonresident"),
     "payment_ref": ("referencepaiement", "refpaiement", "referencevirement", "reftx", "paymentref", "bankref"),
+    "invoice_ref": ("referencefacture", "reffacture", "invoiceref", "facturereference", "numerofacture", "invoicenumber", "facturerefe"),
     "payment_date": ("datepaiement", "dateoperation", "datevaleur", "paymentdate", "date"),
     "amount": ("montant", "montantttc", "amount", "debit", "credit", "valeur"),
     "counterparty": ("beneficiaire", "fournisseur", "tiers", "libelle", "counterparty", "payee"),
+    "monthly": ("contratmensuel", "periodicitemensuelle", "mensuel", "monthlycontract"),
 }
+
+# Hard limits against hostile or corrupted files (zip bombs, huge CSVs).
+MAX_FILE_BYTES = 20 * 1024 * 1024
+MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+MAX_ROWS = 200_000
+
+# Characters that make spreadsheet apps evaluate a cell as a formula (CSV/Excel injection).
+_FORMULA_PREFIX = re.compile(r"^[=+\-@\t\r]")
+_NUMERIC = re.compile(r"^-?\d+(\.\d+)?$")
+
+
+def safe_cell(value: object) -> object:
+    """Neutralise formula injection in exported text. Numbers are returned unchanged."""
+    if isinstance(value, str) and _FORMULA_PREFIX.match(value) and not _NUMERIC.match(value):
+        return "'" + value
+    return value
 
 
 def norm_header(value: str) -> str:
@@ -104,12 +122,17 @@ def parse_date(raw: object, excel_serial: bool = False) -> date | None:
 
 def read_table(path: str) -> tuple[list[dict[str, str]], list[str]]:
     """Read CSV or XLSX into list of raw dicts keyed by canonical field names."""
+    import os
+    if os.path.getsize(path) > MAX_FILE_BYTES:
+        raise ValueError(f"fichier trop volumineux (> {MAX_FILE_BYTES // (1024 * 1024)} Mo) : {path}")
     if path.lower().endswith(".xlsx"):
         rows = _read_xlsx(path)
     else:
         rows = _read_csv(path)
     if not rows:
         return [], []
+    if len(rows) > MAX_ROWS:
+        raise ValueError(f"trop de lignes ({len(rows)} > {MAX_ROWS})")
     headers = rows[0]
     mapping = canonical_headers(headers)
     records: list[dict[str, str]] = []
@@ -122,16 +145,24 @@ def read_table(path: str) -> tuple[list[dict[str, str]], list[str]]:
 
 
 def _read_csv(path: str) -> list[list[str]]:
-    with open(path, "r", encoding="utf-8-sig", newline="") as fh:
-        sample = fh.read(4096)
-        fh.seek(0)
-        delimiter = ";"
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    # Accountant exports are often Windows-1252 (Excel "CSV"), sometimes UTF-8 with BOM.
+    for encoding in ("utf-8-sig", "cp1252"):
         try:
-            dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
-            delimiter = dialect.delimiter
-        except csv.Error:
-            pass
-        return [row for row in csv.reader(fh, delimiter=delimiter)]
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:  # pragma: no cover - cp1252 accepts all bytes except 5 undefined ones
+        raise ValueError("encodage non reconnu (attendu UTF-8 ou Windows-1252)")
+    sample = text[:4096]
+    delimiter = ";"
+    try:
+        delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
+    except csv.Error:
+        pass
+    return [row for row in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)]
 
 
 def _col_letters(ref: str) -> int:
@@ -145,7 +176,12 @@ def _col_letters(ref: str) -> int:
 
 
 def _read_xlsx(path: str) -> list[list[str]]:
+    if not zipfile.is_zipfile(path):
+        raise ValueError("fichier .xlsx invalide (archive ZIP attendue)")
     with zipfile.ZipFile(path) as zf:
+        total = sum(info.file_size for info in zf.infolist())
+        if total > MAX_UNCOMPRESSED_BYTES:
+            raise ValueError("fichier .xlsx refusé : contenu décompressé trop volumineux")
         names = zf.namelist()
         shared: list[str] = []
         if "xl/sharedStrings.xml" in names:
@@ -155,6 +191,8 @@ def _read_xlsx(path: str) -> list[list[str]]:
         sheet_name = next((n for n in sorted(names) if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)), None)
         if sheet_name is None:
             raise ValueError("XLSX has no readable worksheet")
+        if "xl/sharedStrings.xml" in names and len(zf.read("xl/sharedStrings.xml")) > MAX_UNCOMPRESSED_BYTES:
+            raise ValueError("sharedStrings trop volumineux")
         root = ET.fromstring(zf.read(sheet_name))
         rows: list[list[str]] = []
         for row in root.findall(f".//{{{MAIN_NS}}}sheetData/{{{MAIN_NS}}}row"):
@@ -183,14 +221,15 @@ def write_table(path: str, headers: list[str], rows: list[list[object]], columns
     else:
         with open(path, "w", encoding="utf-8", newline="") as fh:
             writer = csv.writer(fh, delimiter=";")
-            writer.writerow(headers)
+            writer.writerow([safe_cell(h) for h in headers])
             for row in rows:
-                writer.writerow(["" if v is None else str(v) for v in row])
+                writer.writerow(["" if v is None else str(safe_cell(v)) for v in row])
 
 
 def _cell(ref: str, value: object) -> str:
     if value is None or value == "":
         return ""
+    value = safe_cell(value)
     if isinstance(value, (int, Decimal)):
         return f'<c r="{ref}"><v>{value}</v></c>'
     if isinstance(value, float):  # only for non-money metadata; callers should pass Decimal

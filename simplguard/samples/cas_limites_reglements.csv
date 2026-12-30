@@ -1,0 +1,10 @@
+Référence virement;Référence facture;Bénéficiaire;Date paiement;Montant
+VIR-CL-01a;CL-01;Fournisseur Split SARL;2026-09-15;50000,00
+VIR-CL-01b;CL-01;Fournisseur Split SARL;2026-11-20;50000,00
+VIR-CL-03;CL-03;Fournisseur Trimestre SARL;2026-05-05;40000,00
+VIR-CL-04;CL-04;Fournisseur Fete SARL;2026-05-04;30000,00
+VIR-CL-05;CL-05;Fournisseur 90j SARL;2026-11-05;60000,00
+VIR-CL-10a;CL-10;Fournisseur Trop Paye SARL;2026-09-01;15000,00
+VIR-CL-10b;CL-10;Fournisseur Trop Paye SARL;2026-09-10;10000,00
+VIR-CL-13;CL-13;Fournisseur A Temps SARL;2026-11-25;12000,00
+VIR-CL-99;;Fournisseur Inconnu SARL;2026-12-05;7777,00

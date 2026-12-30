@@ -79,4 +79,27 @@ Accounting exports contain supplier names, IBANs and amounts. Core promise: **10
 3. At least **5 interviews** confirm the omission/reconciliation pain and a price they'd actually pay (or confirm it belongs bundled in accountant services instead).
 4. If (2) or (3) fails, pivot to the accountant-services channel or drop the idea — no sunk-cost fallacy.
 
+## 8. Re-run after validation (2026-12-30)
+
+Input: `docs/simplguard/VALIDATION.md` (rule check, 63 tests, bugs B1–B14) and
+`docs/simplguard/MARKET-EVIDENCE.md` (competitors and candidate firms, sourced).
+
+| Specialist | Verdict after validation |
+|------------|--------------------------|
+| **Business Strategist** | The market is **already served**: OMAG covers SIMPL delays, bank reconciliation and XML; XMLSimpl sells the file at 690 MAD/year; Sahl Compta claims the same. A standalone SimplGuard has no clear wedge. Options left: accountant second-check (a), accountant-channel service (b), or drop (c). |
+| **Feedback Synthesizer** | No user feedback exists yet. Public signals are macro (BAM 98 days, 24 246 declarants with late invoices) and one regulatory fact: the accountant does not search for missing invoices (OEC directive). That gap is real, but it is not a customer complaint. |
+| **Product Manager** | Do not add features. The product is not usable end-to-end: no EDI XML, no real export tested, output needs an accountant to read it. Next step is interviews, not code. |
+| **Multi-Agent Systems Architect** | Architecture is sound for what it is: deterministic, no LLM in numbers, every rule tagged. An LLM adds nothing here. Keep it that way; OCR stays deferred until a real export shows the need. |
+| **CFO** | Competitor prices (590 to 1 300 MAD/month; 690 MAD/year) set the ceiling. Avoided cost per invoice (5 000 DH) is real, but nobody has shown a buyer paying for it. Break-even cannot be estimated without a quote. |
+| **Security Architect** | Formula injection and file-limit bugs found and fixed (B8, B13 partly). Open: ZIP decompression limit is weak (B13), `as_of` defaults to today (B14). Not a security audit. |
+| **Sales Discovery** | Five candidate firms identified from public pages (NEXORA, LEMBRA, MANIS, Quantis, CHY). No contact made. No SME with the problem was named in any source. Discovery is still unrun. |
+
+**Council verdict:** the market exists, but it is served. Do not continue SimplGuard as a
+standalone product. Run the 5 accountant interviews (MARKET-EVIDENCE.md §5) before any
+further build. If fewer than 3 firms confirm both the pain and a price, choose option (c)
+and drop the product. Keep the engine and tests as a reference.
+
+**Go/No-Go after re-run:** (1) **met**. (2) **not met** (no real export, no EDI).
+(3) **not met** (no interview). Production-ready status: **not validated**.
+
 *Not legal, tax or audit advice. Binding determinations must go to a qualified expert-comptable / DGI.*
